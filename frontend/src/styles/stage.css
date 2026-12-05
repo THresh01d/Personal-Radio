@@ -421,7 +421,7 @@
 }
 
 /* 保留歌词的布局高度和键盘焦点，只让可见歌词行响应鼠标与触摸。 */
-.stage-lyrics:not(.expanded) :is(.lyric-current,.lyric-translation,.lyric-next) {
+.stage-lyrics:not(:disabled) :is(.lyric-current,.lyric-translation,.lyric-next) {
   pointer-events: auto;
 }
 
@@ -437,7 +437,7 @@
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  font-size: 17px;
+  font-size: calc(17px * var(--home-lyric-scale, 1));
   font-weight: 540;
   line-height: 1.42;
   letter-spacing: .035em;
@@ -453,7 +453,7 @@
   max-width: 100%;
   margin-top: 3px;
   color: #c1d9d6;
-  font-size: 10px;
+  font-size: calc(10px * var(--home-lyric-scale, 1));
   line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -465,85 +465,11 @@
   max-width: 90%;
   margin-top: 7px;
   color: #b1c7c6;
-  font-size: 11px;
+  font-size: calc(11px * var(--home-lyric-scale, 1));
   line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
   opacity: .42;
-}
-
-.stage-lyrics.expanded {
-  position: absolute;
-  z-index: 6;
-  grid-column: 1 / -1;
-  inset: 38px -1px 25px;
-  width: auto;
-  min-height: 0;
-  margin: 0;
-  padding: 22px 25px;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid rgba(178,222,217,.13);
-  border-radius: 5px;
-  background: linear-gradient(180deg,rgba(2,14,23,.88),rgba(4,18,26,.78));
-  box-shadow: 0 18px 60px rgba(0,4,10,.24);
-  backdrop-filter: blur(13px) saturate(.9);
-  overflow: hidden;
-  pointer-events: auto;
-}
-
-.stage-lyrics.expanded::after {
-  content: "TAP TO CLOSE";
-  position: absolute;
-  right: 16px;
-  bottom: 12px;
-  color: #8baaa6;
-  font: 7px ui-monospace,monospace;
-  letter-spacing: .13em;
-  opacity: .52;
-}
-
-.lyric-context {
-  display: flex;
-  width: 100%;
-  padding: 4px 0;
-  flex-direction: column;
-  align-items: center;
-  color: #91aaa9;
-  text-align: center;
-  opacity: .3;
-  transition: opacity .22s,transform .22s;
-}
-
-.lyric-context b {
-  max-width: 92%;
-  font-size: 11px;
-  font-weight: 450;
-  line-height: 1.42;
-}
-
-.lyric-context small {
-  margin-top: 2px;
-  color: #87a2a2;
-  font-size: 8px;
-}
-
-.lyric-context.active {
-  padding: 8px 0;
-  color: #fff9eb;
-  opacity: 1;
-  transform: scale(1.04);
-}
-
-.lyric-context.active b {
-  font-size: 17px;
-  font-weight: 560;
-  text-shadow: 0 2px 16px rgba(0,0,0,.88),0 0 24px rgba(241,170,107,.13);
-}
-
-.lyric-context.active small {
-  color: #c4dcd9;
-  font-size: 9px;
 }
 
 .lyric-shift-enter-active,.lyric-shift-leave-active {
@@ -588,7 +514,7 @@
   filter: brightness(calc(1 + var(--audio-high) * .16));
 }
 
-.radio-scene.visual-immersive.is-playing:not(.drawer-open) .music-stage {
+.radio-scene.visual-immersive.is-playing:not(.drawer-open) .music-stage:not(.lyrics-reading) {
   transform: translate(-50%,-50%) scale(calc(1 + var(--audio-beat) * .004));
 }
 
@@ -668,27 +594,14 @@
     margin-top: 13px;
   }
   .lyric-current {
-    font-size: 15px;
+    font-size: calc(15px * var(--home-lyric-scale, 1));
   }
   .lyric-translation {
     display: none;
   }
   .lyric-next {
     max-width: 82%;
-    font-size: 10px;
-  }
-  .stage-lyrics.expanded::after {
-    display: none;
-  }
-  .stage-lyrics.expanded {
-    inset: 34px -1px 22px;
-    padding: 18px 15px;
-  }
-  .lyric-context {
-    padding: 3px 0;
-  }
-  .lyric-context.active b {
-    font-size: 15px;
+    font-size: calc(10px * var(--home-lyric-scale, 1));
   }
   .stage-footer {
     gap: 10px;

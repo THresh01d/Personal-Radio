@@ -1,6 +1,6 @@
 {
   "name": "personal-radio-desktop",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "private": true,
   "description": "Personal Radio desktop player (noncommercial distribution)",
   "author": "Personal Radio contributors",
@@ -25,6 +25,12 @@
     "files": [
       "backend.cjs",
       "main.cjs",
+      "build/icon.ico",
+      "mini-player.*",
+      "mini-player-position.cjs",
+      "mini-player-regular.css",
+      "mini-player-sliders.js",
+      "mini-preload.cjs",
       "profile.cjs",
       "preload.cjs",
       "updates.cjs",

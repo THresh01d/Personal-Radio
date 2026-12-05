@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import NcmLoginModal from "./components/auth/NcmLoginModal.vue";
 import NcmPlaylistModal from "./components/auth/NcmPlaylistModal.vue";
 import QqPlaylistModal from "./components/auth/QqPlaylistModal.vue";
@@ -8,6 +8,7 @@ import FirstRunModal from "./components/settings/FirstRunModal.vue";
 import ChatDrawer from "./components/chat/ChatDrawer.vue";
 import PlayerDock from "./components/player/PlayerDock.vue";
 import { DJ_VOICES } from "./composables/player/djVoice";
+import { activeLyricIndex } from "./composables/player/lyricPosition";
 import PlaylistDrawer from "./components/playlist/PlaylistDrawer.vue";
 import SongReviewModal from "./components/playlist/SongReviewModal.vue";
 import LibraryRemovalModal from "./components/playlist/LibraryRemovalModal.vue";
@@ -20,6 +21,7 @@ import NowPlayingSign from "./components/scene/NowPlayingSign.vue";
 import TopBar from "./components/scene/TopBar.vue";
 import DesktopWindowControls from "./components/scene/DesktopWindowControls.vue";
 import DesktopSettingsModal from "./components/settings/DesktopSettingsModal.vue";
+import desktopRelease from "./data/desktopRelease.json";
 import { useAudioPlayer, type PlaybackMode } from "./composables/useAudioPlayer";
 import { useNcmAuth } from "./composables/useNcmAuth";
 import { useQqAuth } from "./composables/useQqAuth";
@@ -27,7 +29,9 @@ import { useRadioSession } from "./composables/useRadioSession";
 import { useToast } from "./composables/useToast";
 import { useStageMotion } from "./composables/useStageMotion";
 import { useGlobalHotkeys } from "./composables/useGlobalHotkeys";
-import { getSetupStatus } from "./services/api";
+import { getSetupStatus, getSongCover } from "./services/api";
+import type { DesktopMiniPlayerMode } from "./types/desktopMiniPlayer";
+import { defaultHomeAppearance, normalizeHomeAppearance } from "./types/homeAppearance";
 import type { AdjustmentOperation, FeedbackAction, MusicAccount, MusicPlatform, PlaylistView, QueueSource, SetupStatus, Song } from "./types/radio";
 
 type Drawer = "chat" | "playlist" | "taste" | null;
@@ -38,6 +42,16 @@ const removalTarget = ref<LibraryRemovalTarget | null>(null);
 const libraryRevision = ref(0);
 const aiSettingsOpen = ref(false);
 const desktopSettingsOpen = ref(false);
+const desktopSettingsSection = ref<"main" | "release">("main");
+const homeAppearanceKey = "personal-radio-home-appearance";
+const homeAppearance = ref({ ...defaultHomeAppearance });
+try {
+  homeAppearance.value = normalizeHomeAppearance(JSON.parse(localStorage.getItem(homeAppearanceKey) ?? "null"));
+} catch { /* 设置记录损坏或存储不可用时沿用默认外观。 */ }
+watch(homeAppearance, value => {
+  try { localStorage.setItem(homeAppearanceKey, JSON.stringify(value)); }
+  catch { /* 本次会话仍可即时调整。 */ }
+});
 const playerDock = ref<InstanceType<typeof PlayerDock> | null>(null);
 const tastePanel = ref<InstanceType<typeof TasteProfileDrawer> | null>(null);
 const usesChatGPTPlan = ref(false);
@@ -47,6 +61,46 @@ const { toast, notify } = useToast();
 const checkDesktopUpdates = window.personalRadioDesktop?.checkForUpdates;
 const getDesktopVersion = window.personalRadioDesktop?.getDesktopVersion;
 const hasDesktopSettings = Boolean(checkDesktopUpdates && getDesktopVersion);
+const desktopVersion = ref("");
+const setupCheckFinished = ref(false);
+const releaseNoticeVisible = ref(false);
+const currentDesktopRelease = computed(() => desktopVersion.value === desktopRelease.version ? desktopRelease : undefined);
+const desktopMiniPlayer = window.personalRadioDesktop?.miniPlayer;
+const miniPlayerKey = "personal-radio-desktop-mini-player";
+const miniPlayerModeKey = "personal-radio-desktop-mini-player-mode";
+const miniPlayerEnabled = ref(Boolean(desktopMiniPlayer && localStorage.getItem(miniPlayerKey) === "true"));
+const miniPlayerChanging = ref(false);
+const miniPlayerMode = ref<DesktopMiniPlayerMode>(localStorage.getItem(miniPlayerModeKey) === "regular" ? "regular" : "compact");
+
+async function setMiniPlayerMode(mode: DesktopMiniPlayerMode) {
+  if (!desktopMiniPlayer?.setMode || miniPlayerChanging.value || miniPlayerMode.value === mode) return;
+  miniPlayerChanging.value = true;
+  try {
+    await desktopMiniPlayer.setMode(mode);
+    miniPlayerMode.value = mode;
+    localStorage.setItem(miniPlayerModeKey, mode);
+  } catch {
+    notify("暂时无法切换迷你播放器样式。");
+  } finally {
+    miniPlayerChanging.value = false;
+  }
+}
+
+async function setMiniPlayerEnabled(enabled: boolean) {
+  if (!desktopMiniPlayer || miniPlayerChanging.value) return;
+  miniPlayerChanging.value = true;
+  try {
+    await desktopMiniPlayer.setEnabled(enabled);
+    miniPlayerEnabled.value = enabled;
+    localStorage.setItem(miniPlayerKey, String(enabled));
+  } catch {
+    if (enabled) miniPlayerEnabled.value = false;
+    notify("暂时无法更改桌面迷你播放器。");
+  } finally {
+    miniPlayerChanging.value = false;
+  }
+}
+
 const canChooseWeather = supportsSnowScene;
 const weatherOptions = [
   { value: "rain", label: "雨夜" },
@@ -60,9 +114,11 @@ function chooseWeather(next: StageWeather) {
   localStorage.setItem("personal-radio-stage-weather", next);
 }
 
-function openDesktopSettings() {
+function openDesktopSettings(showRelease = false) {
   firstRunOpen.value = false;
+  desktopSettingsSection.value = showRelease ? "release" : "main";
   desktopSettingsOpen.value = true;
+  if (showRelease) releaseNoticeVisible.value = false;
 }
 
 async function openTasteSettings() {
@@ -239,17 +295,87 @@ function adjustMusicVolume(percent: number) {
   volume.value = Math.max(0, Math.min(100, next)) / 100;
 }
 
-useGlobalHotkeys(isPlaying, {
+const playbackActions = {
   toggle: () => { if (currentSong.value) togglePlayback(); },
   previous: () => { if (canGoPrevious.value) moveQueue(-1); },
   next: () => { if (canGoNext.value) moveQueue(1); },
+};
+useGlobalHotkeys(isPlaying, {
+  ...playbackActions,
   volume_up: () => adjustMusicVolume(5),
   volume_down: () => adjustMusicVolume(-5),
 });
+
+if (desktopMiniPlayer) {
+  const regular = computed(() => Boolean(desktopMiniPlayer.setMode && miniPlayerEnabled.value && miniPlayerMode.value === "regular"));
+  const currentTrackKey = computed(() => {
+    const song = currentSong.value;
+    return song ? (song.platform ?? "netease") + ":" + song.id : "";
+  });
+  const miniCover = ref("");
+  watch([regular, currentTrackKey, () => currentSong.value?.cover_url], async ([active, key, cover], _old, onCleanup) => {
+    miniCover.value = "";
+    if (!active || !key) return;
+    const song = currentSong.value;
+    if (!song) return;
+    let pending = true;
+    onCleanup(() => { pending = false; });
+    const url = cover || await getSongCover(song.id);
+    if (pending) miniCover.value = url;
+  }, { immediate: true });
+  const currentLyric = computed(() => {
+    if (!miniPlayerEnabled.value) return undefined;
+    const index = activeLyricIndex(lyricLines.value, displayElapsed.value);
+    return lyricLines.value[index];
+  });
+  const stopActions = desktopMiniPlayer.onAction((action, value, trackKey) => {
+    if (action === "volume" || action === "seek") {
+      if (!regular.value || typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) return;
+      if (action === "volume") volume.value = value;
+      else if (trackKey && trackKey === currentTrackKey.value) seekToRatio(value);
+      return;
+    }
+    if (Object.hasOwn(playbackActions, action)) playbackActions[action]();
+  });
+  onUnmounted(stopActions);
+  onMounted(async () => {
+    try { await desktopMiniPlayer.setMode?.(miniPlayerMode.value); }
+    catch { miniPlayerMode.value = "compact"; }
+    if (miniPlayerEnabled.value) await setMiniPlayerEnabled(true);
+  });
+  // 精简版只接收歌词和播放状态。普通版才同步主播放器的媒体时钟、封面和音乐音量。
+  watch([miniPlayerEnabled, currentSong, currentLyric, isPlaying, canGoPrevious, canGoNext, regular, miniCover,
+    () => regular.value ? displayElapsed.value : 0,
+    () => regular.value ? duration.value : 0,
+    () => regular.value ? volume.value : 0],
+    ([enabled, song, lyric, playing, previous, next, rich, cover, position, length, level]) => {
+      if (!enabled) return;
+      desktopMiniPlayer.publish({
+        trackKey: currentTrackKey.value,
+        title: song?.title ?? "",
+        artist: song?.artist ?? "",
+        lyric: lyric?.text ?? "",
+        translation: lyric?.translation ?? "",
+        playing,
+        canToggle: Boolean(song),
+        canGoPrevious: previous,
+        canGoNext: next,
+        ...(rich && { coverUrl: cover, elapsed: position, duration: length, volume: level }),
+      });
+    }, { immediate: true });
+}
 watch(playbackQueue, queue => {
   if (queueSource.value === "recommendation") confirmPlaybackQueue(queue);
 });
 const panelOpen = computed(() => drawer.value !== null || Boolean(reviewSong.value) || Boolean(removalTarget.value) || aiSettingsOpen.value || desktopSettingsOpen.value || qrOpen.value || qqQrOpen.value || qqPlaylistsOpen.value || syncOpen.value || firstRunOpen.value);
+watch([currentDesktopRelease, setupCheckFinished, panelOpen], ([release, ready, busy]) => {
+  if (!release || !ready || busy) return;
+  const seenKey = "personal-radio-release-notice:" + release.version;
+  if (localStorage.getItem(seenKey)) return;
+  // 同一版本只展示一次。完整公告仍可在总设置里打开。
+  localStorage.setItem(seenKey, "seen");
+  releaseNoticeVisible.value = true;
+});
 const { effectiveMode, constrained, reduced, note: motionNote } = useStageMotion(visualMode, panelOpen);
 let queueIntentRevision = 0;
 const adjustableBatch = computed(() => {
@@ -370,13 +496,28 @@ async function clearEverything() {
   await clearRadioSession();
 }
 
+function guardDesktopSelectAll(event: KeyboardEvent) {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "a") return;
+  const target = event.target;
+  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
+    || (target instanceof HTMLElement && target.isContentEditable)) return;
+  // 内容区仍可手动复制。全选快捷键只交给当前编辑区，避免整窗形成选区。
+  event.preventDefault();
+}
+
 onMounted(() => {
+  if (hasDesktopSettings) window.addEventListener("keydown", guardDesktopSelectAll, true);
+  void getDesktopVersion?.().then((version) => { desktopVersion.value = version; }).catch(() => {});
   if (songs.value.length) prepareQueue(songs.value, "recommendation");
   void getSetupStatus().then((status) => {
     setupStatus.value = status;
     usesChatGPTPlan.value = status.llm.provider === "chatgpt" && status.llm.has_api_key;
     firstRunOpen.value = status.library.song_count === 0 && !qqProfile.value;
-  }).catch(() => { /* 后端旧版本或暂时不可用时不阻塞电台主界面。 */ });
+  }).catch(() => { /* 后端旧版本或暂时不可用时不阻塞电台主界面。 */ })
+    .finally(() => { setupCheckFinished.value = true; });
+});
+onUnmounted(() => {
+  if (hasDesktopSettings) window.removeEventListener("keydown", guardDesktopSelectAll, true);
 });
 </script>
 
@@ -407,7 +548,8 @@ onMounted(() => {
     <DesktopWindowControls v-if="hasDesktopSettings" />
     <MusicRainBackground :spectrum="audioSpectrum" :low="audioLow" :mid="audioMid" :high="audioHigh"
       :energy="audioEnergy" :beat="audioBeat" :is-playing="isPlaying" :paused="playbackState === 'paused'" :analysis-status="audioAnalysisStatus"
-      :visual-mode="effectiveMode" :constrained="constrained || panelOpen" :weather="weather" :read-waveform="readAudioWaveform" />
+      :visual-mode="effectiveMode" :music-lighting="visualMode === 'immersive'"
+      :constrained="constrained || panelOpen" :weather="weather" :read-waveform="readAudioWaveform" />
     <a class="rain-credits" href="https://github.com/afterimage-lab/Rainform" target="_blank" rel="noopener noreferrer"
       title="Rainform / 数据成雨 © 2026 afterimage · 非商业渲染移植">雨幕视觉 · Rainform / afterimage（非商业）</a>
     <div v-if="canChooseWeather && !panelOpen" class="stage-weather-switch" role="group" aria-label="舞台背景">
@@ -430,8 +572,16 @@ onMounted(() => {
       @clear="clearEverything"
       @taste="toggleDrawer('taste')"
       @settings="aiSettingsOpen = true"
-      @desktop-settings="openDesktopSettings"
+      @desktop-settings="openDesktopSettings()"
     />
+
+    <aside v-if="releaseNoticeVisible && currentDesktopRelease && !panelOpen" class="desktop-release-notice" aria-label="版本更新提示">
+      <span role="status">已更新到 {{ currentDesktopRelease.version }}</span>
+      <button type="button" @click="openDesktopSettings(true)">查看更新</button>
+      <button type="button" aria-label="关闭更新提示" @click="releaseNoticeVisible = false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+      </button>
+    </aside>
 
     <NowPlayingSign
       :title="title"
@@ -448,6 +598,8 @@ onMounted(() => {
       :is-announcing="isDjOnAir"
       :lyric-lines="lyricLines"
       :lyrics-instrumental="lyricsInstrumental"
+      :panel-open="panelOpen"
+      :appearance="homeAppearance"
       :visual-mode="effectiveMode"
       :constrained="constrained || panelOpen"
       :analysis-status="audioAnalysisStatus"
@@ -611,7 +763,16 @@ onMounted(() => {
     </Transition>
     <Transition name="modal">
       <DesktopSettingsModal v-if="desktopSettingsOpen && checkDesktopUpdates && getDesktopVersion"
+        v-model:appearance="homeAppearance"
+        :preview-song="currentSong"
+        :preview-lyric="lyricLines[Math.max(0, activeLyricIndex(lyricLines, displayElapsed))]"
         :check-for-updates="checkDesktopUpdates" :get-version="getDesktopVersion"
+        :release="currentDesktopRelease" :initial-section="desktopSettingsSection"
+        :mini-player-enabled="desktopMiniPlayer ? miniPlayerEnabled : undefined"
+        :mini-player-mode="desktopMiniPlayer?.setMode ? miniPlayerMode : undefined"
+        :mini-player-changing="miniPlayerChanging"
+        @set-mini-player="setMiniPlayerEnabled"
+        @set-mini-player-mode="setMiniPlayerMode"
         @close="desktopSettingsOpen = false"
         @ai="desktopSettingsOpen = false; aiSettingsOpen = true"
         @taste="openTasteSettings"
@@ -620,3 +781,41 @@ onMounted(() => {
     <Transition name="toast"><p v-if="toast" class="toast">{{ toast }}</p></Transition>
   </main>
 </template>
+
+<style scoped>
+.desktop-release-notice {
+  position: absolute;
+  z-index: 16;
+  inset: calc(var(--desktop-caption-height, 46px) + 12px) 16px auto auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 32px);
+  padding: 5px 7px 5px 13px;
+  border: 1px solid #ffffff2b;
+  border-radius: 12px;
+  background: #17212dee;
+  color: #e8eef4;
+  font-size: 13px;
+}
+.desktop-release-notice button {
+  display: grid;
+  place-items: center;
+  min-height: 30px;
+  min-width: 30px;
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #d2e7f3;
+  font: inherit;
+  cursor: pointer;
+}
+.desktop-release-notice button:hover { background: #ffffff16; }
+.desktop-release-notice button:focus-visible { outline: 2px solid #d2e7f3; }
+.desktop-release-notice svg { width: 14px; fill: none; stroke: currentColor; stroke-width: 2; }
+@media (max-width: 600px) {
+  .desktop-release-notice { top: calc(var(--desktop-caption-height, 46px) + 50px); }
+}
+</style>

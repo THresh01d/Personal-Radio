@@ -22,7 +22,7 @@ const emit = defineEmits<{
 
 const input = ref("");
 const inputElement = ref<HTMLTextAreaElement | null>(null);
-const suggestions = ["雨天，温柔一点", "深夜，放松一下", "来点有劲的"];
+const suggestions = ["雨天，温柔一点", "想听适合深夜放松的歌", "来点有劲的"];
 const panel = ref<HTMLElement | null>(null);
 const onPanelKeydown = usePanelFocus(panel, () => emit("close"));
 const messagesElement = ref<HTMLElement | null>(null);
@@ -135,7 +135,7 @@ watch(() => [props.messages.length, props.loading], async () => {
       <article v-for="(message, index) in messages" :key="index" :class="message.role"
         :aria-label="message.role === 'user' ? '你的消息' : 'DJ 回复'" :style="{ '--entry-delay': `${Math.min(index, 5) * 28}ms` }">
         <div class="message-body">
-          <div class="message-copy" :class="{ collapsed: isLongMessage(message) && !expandedMessages.has(index) }">
+          <div class="message-copy" :class="{ collapsed: isLongMessage(message) && !expandedMessages.has(index) }" data-radio-copy>
             <p v-for="(paragraph, paragraphIndex) in paragraphs(message.content)" :key="paragraphIndex">{{ paragraph }}</p>
           </div>
           <p v-for="notice in [...(message.notices || []), ...(message.diagnostic?.notices || [])].filter(text => text !== message.content)" :key="notice" class="request-notice" role="status">{{ notice }}</p>
@@ -155,10 +155,10 @@ watch(() => [props.messages.length, props.loading], async () => {
       <details v-if="djProgram && !djProgram.confirmation_only" class="dj-program">
         <summary>本轮 DJ 节目 · {{ djProgram.status === 'pending' ? '节目准备中' : djProgram.program_version ? (djProgram.segments?.length || 0) + ' 段节目' : djProgram.mode === 'sourced' ? '有来源资料' : '简短介绍' }}</summary>
         <template v-if="djProgram.program_version">
-          <p v-for="segment in programDetails" :key="segment.id">{{ segment.text }}</p>
+          <p v-for="segment in programDetails" :key="segment.id" data-radio-copy>{{ segment.text }}</p>
           <p v-if="copyNotice(djProgram)" class="dj-source-note" role="status">{{ copyNotice(djProgram) }}</p>
         </template>
-        <p v-else>{{ djProgram.text }}</p>
+        <p v-else data-radio-copy>{{ djProgram.text }}</p>
         <p class="dj-source-note">开场伴随本轮第一首实际播放的歌。切歌会停掉旧播报，目标歌曲有独立介绍时可接着播，也可以单独跳过 DJ。</p>
         <template v-if="djProgram.sources.length">
           <div v-for="source in djProgram.sources" :key="source.id" class="dj-source">

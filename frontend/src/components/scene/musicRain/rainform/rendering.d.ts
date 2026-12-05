@@ -5,6 +5,6 @@ export function createRainformCore(canvas: HTMLCanvasElement): {
   camera: PerspectiveCamera;
   setWeather(mode: StageWeather): void;
   resize(width: number, height: number, pixelRatio: number, particleBudget: number): void;
-  render(frame: RainFrame, pitch?: number | null): void;
+  render(frame: RainFrame, pitch?: number | null, soundLevel?: number | null): void;
   dispose(): void;
 };

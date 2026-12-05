@@ -50,6 +50,12 @@ button:disabled {
   background: #07101b;
 }
 
+/* 桌面舞台与控制区支持拖动，只对正文、诊断代码和编辑区开放文本选择。 */
+.desktop-shell { user-select: none; }
+.desktop-shell :where(input, textarea, [contenteditable]:not([contenteditable="false"]), [data-radio-copy], code, pre) {
+  user-select: text;
+}
+
 .topbar {
   position: absolute;
   z-index: 3;

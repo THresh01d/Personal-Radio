@@ -97,6 +97,11 @@ test("圣诞短窗口使用独立机位，树顶留在左上方、台阶留在�
   h.orbit.frameChristmas(true, 390, 844);
   assert.ok(h.camera.position.distanceTo(new Vector3(13.6, 9, 18.25)) < 1e-8);
   assert.equal(h.camera.fov, 54);
+  h.camera.aspect = 390 / 844;
+  h.camera.updateProjectionMatrix();
+  h.camera.updateMatrixWorld();
+  const portraitStar = new Vector3(-2.55, 9.3, -2.45).project(h.camera);
+  assert.ok(portraitStar.x < -.30 && portraitStar.y > .49 && portraitStar.y < .70);
   h.orbit.frameChristmas(true, 915, 625);
   h.camera.aspect = 915 / 625;
   h.camera.updateProjectionMatrix();

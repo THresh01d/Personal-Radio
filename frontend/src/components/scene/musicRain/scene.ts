@@ -31,8 +31,17 @@ export function createRainScene(canvas: HTMLCanvasElement, invalidate: () => voi
       orbit.frameChristmas(weather === "christmas", viewportWidth, viewportHeight);
       const moving = orbit.update();
       core.setWeather(weather);
-      const audio = weather === "snow" && frame.reactive ? readWaveform?.(waveform) : null;
-      core.render(frame, audio ? detectPitch(waveform, audio.sampleRate) : null);
+      const audio = weather !== "rain" && frame.musicLighting ? readWaveform?.(waveform) : null;
+      let pitch: number | null = null;
+      let soundLevel: number | null = null;
+      if (audio && weather === "snow") pitch = detectPitch(waveform, audio.sampleRate);
+      if (audio && weather === "christmas") {
+        // 直接读短窗的响度起伏，比整张频谱的平均值更容易跟住轻重音。
+        let power = 0;
+        for (const sample of waveform) power += sample * sample;
+        soundLevel = 10 * Math.log10(Math.max(1e-8, power / waveform.length));
+      }
+      core.render(frame, pitch, soundLevel);
       return moving;
     },
     resetView: () => orbit.reset(),

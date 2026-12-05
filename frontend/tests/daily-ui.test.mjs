@@ -94,6 +94,23 @@ test("聊天组件持续展示降级原因与慢提示，诊断不代替 DJ 正�
   h.dispose();
 });
 
+test("深夜建议填入明确的点歌句，按发送后才发出消息", async () => {
+  const sent = [];
+  const h = mount(component("components/chat/ChatDrawer.vue"), {
+    messages: [], loading: false, onSend: (message) => sent.push(message),
+  });
+  const prompt = "想听适合深夜放松的歌";
+  await h.click(`${prompt} ↗`);
+  const input = h.all().find((node) => node.type === "textarea");
+  assert.equal(input.value, prompt);
+  assert.deepEqual(sent, []);
+  input.props.onKeydown({ key: "Enter", preventDefault() {} });
+  await settle();
+  assert.deepEqual(sent, [prompt]);
+  assert.equal(input.value, "");
+  h.dispose();
+});
+
 for (const [name, path, props] of [
   ["二维码外壳", "components/auth/NcmLoginModal.vue", { qrImage: "", status: "合成状态，不执行登录" }],
   ["歌单同步外壳", "components/auth/NcmPlaylistModal.vue", { playlists: [], selectedIds: [], scope: "liked", loading: false, syncing: false, task: null, error: "" }],

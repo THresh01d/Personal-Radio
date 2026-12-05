@@ -4,8 +4,10 @@ const path = require('node:path');
 const { startBackend } = require('./backend.cjs');
 const { findUpdate } = require('./updates.cjs');
 const { prepareProfile } = require('./profile.cjs');
+const { createMiniPlayer } = require('./mini-player.cjs');
 
 let window;
+let miniPlayer;
 let backend;
 let backendStarting;
 let closing = false;
@@ -63,7 +65,14 @@ function showWindow() {
   window.webContents.on('will-redirect', stayLocal);
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, allow) => allow(false));
   window.once('ready-to-show', () => window?.show());
-  window.on('closed', () => { window = null; });
+  window.webContents.on('did-start-navigation', event => {
+    if (event.isMainFrame && !event.isSameDocument) miniPlayer?.reset();
+  });
+  window.webContents.on('render-process-gone', () => miniPlayer?.reset());
+  window.on('closed', () => {
+    window = null;
+    miniPlayer?.reset();
+  });
   return window.loadURL(backend.origin);
 }
 
@@ -155,6 +164,12 @@ if (!app.requestSingleInstanceLock()) {
     if (closing) return;
     if (profileError) throw profileError;
     Menu.setApplicationMenu(null);
+    miniPlayer = createMiniPlayer({
+      placementFile: path.join(app.getPath('userData'), 'desktop-mini-placement.json'),
+      themeFile: path.join(app.getPath('userData'), 'desktop-mini-theme.json'),
+      trustedDesktopFrame,
+      sendAction: (action, value, trackKey) => window?.webContents.send('radio:mini-playback', action, value, trackKey),
+    });
     backendStarting = startBackend(runtime, data, path.join(legacyProfile, 'radio-data'), () => {
       if (!closing && window) {
         dialog.showErrorBox('私人电台服务已停止', `请重新打开电台。运行日志位于：\n${path.join(data, 'runtime', 'radio.log')}`);

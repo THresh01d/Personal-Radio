@@ -106,6 +106,18 @@ _COLLOQUIAL_STYLE_OBJECT = (
     r'emo(?:\s*rap)?|rap|hip[-\s]?hop)(?:风格|类)?'
 )
 
+# “来些”单独不构成点歌，后面须有音乐名词或明确曲风。原有“给我几首”等省略仍照常处理。
+_COLLOQUIAL_SONG_CLAUSE = re.compile(
+    r'\s*(?:还是|算了|现在|然后)?\s*(?:请|麻烦|能不能|可以)?\s*(?:'
+    r'(?:给我|帮我|替我)\s*(?:挑|选|找|推荐|放)?\s*'
+    r'(?P<request>几首\s*(?:[^，,。；;！？!?\n]{0,40}(?:歌|歌曲|音乐|曲子|作品))?'
+    r'|(?:一些|几支|几曲)\s*[^，,。；;！？!?\n]{0,40}(?:歌|歌曲|音乐|曲子|作品)'
+    r'|(?:几首|一些|几支|几曲)\s*' + _COLLOQUIAL_STYLE_OBJECT + r')'
+    r'|(?:来(?:一些|些)|放些)(?P<music>\s*(?:[^，,。；;！？!?\n]{0,40}(?:歌|歌曲|音乐|曲子)'
+    r'|' + _COLLOQUIAL_STYLE_OBJECT + r')))'
+    r'(?:吧|好吗|可以吗)?\s*', re.IGNORECASE,
+)
+
 
 def music_style_label(text):
     """从短音乐方向中提取可直接播报的风格词。"""
@@ -120,16 +132,12 @@ def music_style_label(text):
 def colloquial_song_clause(message):
     # 模糊数量不等于意愿模糊；限定音乐对象，不能把几首诗或解释例句当成点歌。
     for clause in reversed(re.split(r'[，,。；;！？!?\n]', message)):
-        match = re.fullmatch(
-        r'\s*(?:还是|算了|现在|然后)?\s*(?:请|麻烦|能不能|可以)?\s*(?:给我|帮我|替我)\s*'
-        r'(?:挑|选|找|推荐|放)?\s*'
-        r'(?P<request>几首\s*(?:[^，,。；;！？!?\n]{0,40}(?:歌|歌曲|音乐|曲子|作品))?'
-        r'|(?:一些|几支|几曲)\s*[^，,。；;！？!?\n]{0,40}(?:歌|歌曲|音乐|曲子|作品)'
-        r'|(?:几首|一些|几支|几曲)\s*' + _COLLOQUIAL_STYLE_OBJECT + r')'
-        r'(?:吧|好吗|可以吗)?\s*', _request_text(clause), flags=re.IGNORECASE)
+        match = _COLLOQUIAL_SONG_CLAUSE.fullmatch(_request_text(clause))
         if match:
             # 引号仅遮蔽动作判断；提取时恢复原始作品/歌手文字，不能丢掉对象。
-            return '给我' + clause[match.start('request'):match.end('request')]
+            group = match.lastgroup
+            prefix = '给我一些' if group == 'music' else '给我'
+            return prefix + clause[match.start(group):match.end(group)].lstrip()
     return None
 
 

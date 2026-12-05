@@ -43,7 +43,7 @@ function engine() {
   } };
 }
 const frame = (time, bands) => ({ time, bands, low: 0.5, mid: 0.3, high: 0.2,
-  energy: 0.4, beat: 0, reactive: true, ripple: null });
+  energy: 0.4, beat: 0, reactive: true, musicLighting: true, ripple: null });
 
 test("雪夜只绘制雪花，暂停固定位置，降档与切换复用同一批粒子", () => {
   const h = engine(), bands = new Float32Array(48).fill(.04);
@@ -104,36 +104,111 @@ test("雪夜只绘制雪花，暂停固定位置，降档与切换复用同一�
   assert.equal(releases, 2);
 });
 
-test("升降音轻推不同区域的雪光，长音维持位置，无音高时回落", () => {
+test("升降音改变雪光位置，旧音留下余光，长音维持位置", () => {
   const h = engine(), bands = new Float32Array(48).fill(.18);
   h.core.setWeather('snow');
   h.core.render(frame(.1, bands), 329.63);
   const { children } = h.scene.children[0];
   const snow = children.find(node => node.name === 'snow-night-particles');
-  const packed = snow.material.uniforms.uBands.value.image.data;
-  const peak = () => {
+  const { data: packed, width } = snow.material.uniforms.uBands.value.image;
+  const value = (at, channel = 1) => packed[at * 4 + channel];
+  const peak = (channel = 1) => {
     let index = 0;
-    for (let i = 1; i < 256; i++) if (packed[i * 4 + 1] > packed[index * 4 + 1]) index = i;
-    return [index, packed[index * 4 + 1]];
+    for (let i = 1; i < width; i++) if (value(i, channel) > value(index, channel)) index = i;
+    return [index, value(index, channel)];
   };
+  assert.equal(peak()[1], 0, "单帧音高不会立即点亮雪光");
+  h.core.render(frame(.2, bands), 329.63);
   const [left, strength] = peak();
   assert.ok(left < 60 && strength > .85);
-  h.core.render({ ...frame(.2, bands), beat: 1 }, 880);
+  h.core.render({ ...frame(.3, bands), beat: 1 }, 880);
+  assert.equal(peak()[0], left, "未确认的新音不会移动主光");
+  h.core.render(frame(.4, bands), 880);
   const [right] = peak();
   assert.ok(right > 180);
-  assert.ok(packed[left * 4 + 1] > .3);
-  assert.ok(packed[120 * 4 + 1] < .08);
-  h.core.render(frame(.3, bands), 880);
+  assert.ok(value(left, 2) > .6 && value(left) < .25);
+  assert.ok(value(120) < .08 && value(120, 2) < .08);
+  h.core.render(frame(.5, bands), 889);
   const [held, heldStrength] = peak();
   assert.equal(held, right);
   assert.ok(heldStrength > .95);
-  h.core.render(frame(.4, bands), 392);
+  assert.ok(value(left, 2) > .3);
+  h.core.render(frame(.6, bands), 523.25);
+  h.core.render(frame(.7, bands), 523.25);
   const [down] = peak();
   assert.ok(left < down && down < right);
-  for (let i = 5; i <= 11; i++) h.core.render(frame(i / 10, bands));
-  assert.ok(peak()[1] < .01);
-  h.core.render({ ...frame(1.2, bands), reactive: false }, 880);
+  for (let i = 8; i <= 23; i++) h.core.render({ ...frame(i / 10, bands), beat: 1 });
   assert.equal(peak()[1], 0);
+  assert.equal(peak(2)[1], 0);
+  h.core.render(frame(2.4, bands), 880);
+  h.core.render(frame(2.5, bands), 880);
+  h.core.render({ ...frame(2.6, bands), reactive: false }, 880);
+  assert.equal(peak()[1], 0);
+  assert.equal(peak(2)[1], 0);
+  h.core.setWeather('rain');
+  h.core.render(frame(2.7, bands));
+  assert.ok(peak(2)[1] > 0, "雨夜照常写入频谱");
+  h.core.setWeather('snow');
+  h.core.render(frame(2.8, bands), 880);
+  assert.equal(peak()[1], 0);
+  assert.equal(peak(2)[1], 0);
+  h.core.dispose();
+});
+
+test("混音中的雪光随中频移动，清晰音高优先，低频鼓和暂停不会点亮", () => {
+  const h = engine(), bands = new Float32Array(48);
+  let time = 0;
+  function advance(spectrum, count, pitch = null) {
+    for (let i = 0; i < count; i++) {
+      time += .05;
+      h.core.render({ ...frame(time, bands), spectrum }, pitch);
+    }
+  }
+  function spectrum(from, to) { return Array(48).fill(0).fill(.75, from, to); }
+  h.core.setWeather('snow');
+  const kick = spectrum(0, 12).fill(.34, 16, 20).fill(.15, 20, 24);
+  advance(kick, 8);
+  const snow = h.scene.getObjectByName('snow-night-particles');
+  const { data } = snow.material.uniforms.uBands.value.image;
+  const level = channel => Array.from(data).filter((value, index) => index % 4 === channel);
+  assert.equal(Math.max(...level(0)), 0);
+  advance(spectrum(17, 24), 12);
+  const low = level(0);
+  assert.ok(low.indexOf(Math.max(...low)) < 110 && Math.max(...low) > .8);
+  assert.ok(low.filter(value => value > .4).length > 60);
+  assert.equal(Math.max(...level(1)), 0);
+  advance(spectrum(31, 36), 14);
+  const high = level(0);
+  assert.ok(high.indexOf(Math.max(...high)) > 170 && Math.max(...high) > .8);
+  advance(spectrum(31, 36), 15, 329.63);
+  assert.ok(Math.max(...level(1)) > .9);
+  assert.ok(Math.max(...level(0)) < .03);
+  advance(kick, 28);
+  assert.equal(Math.max(...level(0), ...level(1), ...level(2)), 0);
+  advance(spectrum(17, 24), 18);
+  h.core.render({ ...frame(time + .1, bands), reactive: false, spectrum: spectrum(17, 24) });
+  assert.equal(Math.max(...level(0), ...level(1), ...level(2)), 0);
+  h.core.dispose();
+});
+
+test("雪夜切到氛围档即清掉雪光，继续匀速飘雪，切回沉浸恢复联动", () => {
+  const h = engine(), bands = new Float32Array(48);
+  const spectrum = Array(48).fill(0).fill(.8, 23, 35);
+  const input = time => ({ ...frame(time, bands), deltaSeconds: .05, spectrum });
+  h.core.setWeather('snow');
+  for (let i = 1; i <= 10; i++) h.core.render(input(i * .04));
+  const { uTime, uBands } = h.scene.getObjectByName('snow-night-particles').material.uniforms;
+  const { data } = uBands.value.image;
+  const light = () => Math.max(...data.filter((value, i) => i % 4 !== 3));
+  assert.ok(light() > .8);
+  const before = uTime.value;
+  h.core.render({ ...input(.42), musicLighting: false }, 880);
+  assert.equal(light(), 0);
+  h.core.render({ ...input(.49), musicLighting: false }, 880);
+  assert.equal(light(), 0);
+  assert.ok(Math.abs(uTime.value - before - .10) < 1e-9);
+  for (let i = 1; i <= 10; i++) h.core.render(input(.49 + i * .04));
+  assert.ok(light() > .8);
   h.core.dispose();
 });
 

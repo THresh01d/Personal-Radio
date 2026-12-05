@@ -11,8 +11,15 @@ const compiled = ts.transpileModule(compileScript(descriptor, { id: "stage-sign-
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const exports = {};
+const appearanceModule = {};
+const appearanceSource = readFileSync(new URL("../src/types/homeAppearance.ts", import.meta.url), "utf8");
+runInNewContext(ts.transpileModule(appearanceSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
+  { exports: appearanceModule });
 // 只隔离子组件绘制，状态说明仍由真实舞台组件生成，避免测试自写文案。
-runInNewContext(compiled, { exports, require: id => id.endsWith(".vue") ? { default: { render: () => null } } : require(id) });
+runInNewContext(compiled, { exports, require: id => {
+  if (id.endsWith(".vue")) return { default: { render: () => null } };
+  return id === "../../types/homeAppearance" ? appearanceModule : require(id);
+} });
 const render = overrides => renderToString(createSSRApp(exports.default, {
   title: "测试曲", subtitle: "真实元数据", currentSong: { id: "test", title: "测试曲", artist: "测试歌手" },
   status: "NOW PLAYING", progressValue: 10, elapsed: 10, isPlaying: true, isAnnouncing: false,
@@ -30,4 +37,16 @@ test("舞台只提示真实的频谱异常，正常播放保留歌曲信息", as
 test("静谧模式和暂停时没有频谱告警", async () => {
   assert.doesNotMatch(await render({ visualMode: "quiet", analysisStatus: "unavailable" }), /stage-analysis-note/);
   assert.doesNotMatch(await render({ isPlaying: false, analysisStatus: "no-signal" }), /stage-analysis-note/);
+});
+test("主页外观的旧存储有边界，尺寸和字号在舞台上独立应用", async () => {
+  const { normalizeHomeAppearance } = appearanceModule;
+  assert.deepEqual({ ...normalizeHomeAppearance({ coverSize: -50, shape: "hexagon", lyricSize: 99 }) },
+    { coverSize: 80, shape: "rounded", lyricSize: 22 });
+  const initial = await render({});
+  assert.match(initial, /--home-cover-scale:1;/);
+  assert.match(initial, /--home-lyric-size:13px;/);
+  const custom = await render({ appearance: normalizeHomeAppearance({ coverSize: 130, shape: "square", lyricSize: 15 }) });
+  assert.match(custom, /--home-cover-scale:1\.3;/);
+  assert.match(custom, /--home-lyric-size:15px;/);
+  assert.match(custom, /--home-cover-radius:0px;/);
 });

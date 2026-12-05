@@ -63,7 +63,6 @@ export function createRainformCore(canvas) {
     let snow = null;
     let snowTime = 0;
     let christmas = null;
-    const melodyLight = new Float32Array(256);
     // 原作撞击粒子层默认关闭，仍保留真实落水触发的 GPU 波动高度场。
     function queueRainImpact() { return 0; }
     function tryEmitImpactRipple(_system, ripples, x, z, strength, _storm, _role, elapsed) {
@@ -80,13 +79,13 @@ export function createRainformCore(canvas) {
             if (disposed || mode === weather) return;
             const wasChristmas = weather === 'christmas';
             weather = mode;
-            melodyLight.fill(0);
             if (mode === 'snow' && !snow) {
                 snow = createSnowLayer(WORLD, mistBand.lut);
                 snow.resize(viewportHeight, pixelRatio, particleBudget);
                 worldGroup.add(snow.points);
             }
             if (snow) snow.points.visible = mode === 'snow';
+            if (mode === 'snow') snow.resetMelody();
             const isRain = mode === 'rain';
             poolFloor.visible = waterPlane.visible = mistBand.mesh.visible = isRain;
             rainChains.lines.visible = rainChains.points.visible = isRain;
@@ -131,7 +130,7 @@ export function createRainformCore(canvas) {
             rainChains.points.geometry.setDrawRange(0, pearls);
             rainChains.lines.geometry.setDrawRange(0, lines * 2);
         },
-        render(frame, pitch = null) {
+        render(frame, pitch = null, soundLevel = null) {
             if (disposed)
                 return;
             const dt = Math.max(0, Math.min(0.1, frame.time - lastTime));
@@ -139,7 +138,7 @@ export function createRainformCore(canvas) {
             state.burst = frame.beat;
             const pauseProgress = frame.pauseProgress ?? null;
             if (weather === 'christmas') {
-                christmas.update(frame, camera, frame.deltaSeconds ?? dt);
+                christmas.update(frame, camera, frame.deltaSeconds ?? dt, soundLevel);
                 renderer.render(scene, camera);
                 return;
             }
@@ -217,25 +216,10 @@ export function createRainformCore(canvas) {
     };
     function renderSnow(frame, dt, pitch) {
         const active = frame.reactive && frame.pauseProgress == null;
-        if (active) snowTime += dt;
-        snow.update(snowTime);
-
-        const packed = mistBand.lut.image.data;
-        const hasPitch = active && Number.isFinite(pitch) && pitch > 0;
-        const midi = hasPitch ? 69 + 12 * Math.log2(pitch / 440) : 0;
-        const center = .15 + .70 * clamp((midi - 63) / 21, 0, 1);
-        const attack = 1 - Math.exp(-dt * 24);
-        const release = 1 - Math.exp(-dt * 7.5);
-        for (let j = 0; j < 256; j++) {
-            const x = j / 255;
-            const distance = (x - center) / .085;
-            const target = hasPitch ? Math.exp(-distance * distance) : 0;
-            // 只提亮音高附近的一小段雪，旧音的局部亮度平滑回落。
-            const previous = melodyLight[j];
-            melodyLight[j] = active ? lerp(previous, target, target > previous ? attack : release) : 0;
-            packed[j * 4 + 1] = melodyLight[j];
-        }
-        mistBand.lut.needsUpdate = true;
+        const elapsed = frame.deltaSeconds ?? dt;
+        // 氛围档的飘雪按时间匀速，沉浸档继续保留原来的音乐带动。
+        if (active) snowTime += frame.musicLighting ? dt : Math.min(.1, elapsed);
+        snow.update(snowTime, active && frame.musicLighting, pitch, elapsed, frame.spectrum);
         renderer.render(scene, camera);
     }
     function createRainChainSystem(baseCount, ambientCount = 0, downpourCount = 0) {

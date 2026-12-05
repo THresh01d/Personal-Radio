@@ -20,6 +20,7 @@ export type RainInput = {
   paused?: boolean;
   analysisStatus: AudioAnalysisStatus;
   visualMode: VisualMode;
+  musicLighting: boolean;
   constrained: boolean;
   weather?: StageWeather;
   readWaveform?: ReadWaveform;
@@ -27,12 +28,14 @@ export type RainInput = {
 
 export type RainFrame = {
   bands: Float32Array;
+  spectrum: readonly number[];
   low: number;
   mid: number;
   high: number;
   energy: number;
   beat: number;
   reactive: boolean;
+  musicLighting: boolean;
   pauseProgress: number | null;
   time: number;
   deltaSeconds?: number;
@@ -107,7 +110,7 @@ export function createRainSignal() {
       if (ripple) lastRipple = time;
       previousBeat = beat;
       return {
-        bands, time, reactive, ripple, beat, deltaSeconds,
+        bands, spectrum: input.spectrum, time, reactive, musicLighting: reactive && input.musicLighting, ripple, beat, deltaSeconds,
         pauseProgress: pauseSeconds === null ? null : pauseSeconds / PAUSE_FALL_SECONDS,
         low: reactive ? unit(input.low) * gain : 0,
         mid: reactive ? unit(input.mid) * gain : 0,

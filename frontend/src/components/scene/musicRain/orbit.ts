@@ -4,7 +4,8 @@ import type { PerspectiveCamera } from "three";
 const winterViews = {
   // 把树的主枝留在封面左侧，右侧暖窗与门廊仍在画面内。
   desktop: { position: [8.2, 8.05, 15.35], target: [1.52, 3.87, -2.55], fov: 38 },
-  portrait: { position: [13.6, 9, 18.25], target: [-.12, 4.05, -2.7], fov: 54 },
+  // 窄窗中央封面会盖住旧机位的树顶，把星留在封面上方。
+  portrait: { position: [13.6, 9, 18.25], target: [.32, 2.65, -2.7], fov: 54 },
   short: { position: [7.8, 8.4, 16.8], target: [1.65, 3.65, -2.45], fov: 39 },
 } as const;
 

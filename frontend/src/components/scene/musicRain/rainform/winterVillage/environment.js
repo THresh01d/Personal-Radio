@@ -3,7 +3,6 @@ import {
   TAU, mulberry32, fbm, clamp, lerp, smoothstep,
   terrainHeight, terrainNormal, creekPoint, makeCylinderBetween, addBox,
 } from './util.js';
-import { createForegroundBough } from './tree.js';
 
 function makeSky(materials) {
   const group = new THREE.Group();
@@ -881,16 +880,6 @@ export function createEnvironment(materials, doorstep) {
   group.add(snowfall.points);
   const sparkles = createGroundSparkles(materials);
   group.add(sparkles.points);
-
-  // Near boughs frame the top corners. They are lit mostly by the moon.
-  const boughLeft = createForegroundBough(materials, { seed: 913, length: 5.2 });
-  boughLeft.position.set(-6.6, 8.35, 4.0);
-  boughLeft.rotation.set(0.06, -0.1, 0.2);
-  group.add(boughLeft);
-  const boughRight = createForegroundBough(materials, { seed: 102, length: 3.3 });
-  boughRight.position.set(8.35, 8.75, 3.55);
-  boughRight.rotation.set(-0.03, Math.PI + 0.18, -0.12);
-  group.add(boughRight);
 
   return { group, creek, snowfall, sparkles, fog, skyStars: sky.stars, firstTreadStone: path.firstTreadStone };
 }

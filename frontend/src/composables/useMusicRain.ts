@@ -108,7 +108,7 @@ export function useMusicRain(canvas: Ref<HTMLCanvasElement | null>, readInput: (
   });
   watch(() => {
     const input = readInput();
-    return [input.visualMode, input.constrained, input.isPlaying, input.analysisStatus, input.paused, input.weather];
+    return [input.visualMode, input.musicLighting, input.constrained, input.isPlaying, input.analysisStatus, input.paused, input.weather];
   }, sync);
   onBeforeUnmount(() => {
     disposed = true;

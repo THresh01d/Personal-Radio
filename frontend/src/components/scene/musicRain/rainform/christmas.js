@@ -100,29 +100,46 @@ export function createChristmasLayer() {
   const doorBases = doorLights.map(light => light.intensity);
   const glassBase = materials.warmGlass.color.clone();
   const starBase = tree.starMat.emissiveIntensity;
+  const starGlowBase = tree.starGlow.material.opacity;
+  const starAuraBase = tree.starAuraMat.opacity;
+  const snowColors = tree.snowMaterials.map(material => material.color.clone());
+  const treeGlow = tree.uniforms.core.uTreeGlow.value;
+  tree.uniforms.glow.uTreeGlow.value = treeGlow;
   let viewportScale = 1, tier;
   let age = .30, previousBeat = 0, time = 0, low = 0, mid = 0, high = 0;
+  let treeLighting = false, musicReference = null, usingWaveform = false;
   const response = { time: 0, pulse: 0, silver: 0, warm: 0, crystal: 0 };
 
   function applyResponse() {
     response.time = time;
     response.pulse = christmasPulse(age);
     response.silver = low * .065 + response.pulse * .24;
-    response.warm = mid * .13;
+    response.warm = treeLighting ? 0 : mid * .13;
     response.crystal = high * .32;
-    tree.corePoints.material.uniforms.uResponse.value = response.silver;
-    tree.glowPoints.material.uniforms.uResponse.value = response.silver;
-    creek.uniforms.uBulbResponse.value = response.silver;
+    const silver = treeLighting ? 0 : response.silver;
+    tree.uniforms.core.uResponse.value = silver;
+    tree.uniforms.glow.uResponse.value = silver;
+    creek.uniforms.uBulbResponse.value = treeLighting ? response.pulse * .38 : response.silver;
     snowfall.uniforms.uTime.value = time;
     snowfall.uniforms.uTreble.value = response.crystal;
     sparkles.uniforms.uGlow.value = 1 + response.crystal;
     for (let i = 0; i < doorLights.length; i++) doorLights[i].intensity = doorBases[i] * (1 + response.warm);
     materials.warmGlass.color.copy(glassBase).multiplyScalar(1 + response.warm * .65);
-    tree.starMat.emissiveIntensity = starBase * (1 + response.warm * .7);
+    const snowLight = 1 + treeGlow.y * 1.45;
+    for (let i = 0; i < tree.snowMaterials.length; i++) {
+      tree.snowMaterials[i].color.copy(snowColors[i]).multiplyScalar(snowLight);
+    }
+    tree.starMat.emissiveIntensity = starBase * (1 + response.warm * .7 + treeGlow.y * .60);
+    tree.starGlow.material.opacity = starGlowBase * (1 + treeGlow.y * .55);
+    tree.starAuraMat.opacity = starAuraBase * (1 + treeGlow.y * .60);
   }
   function resetResponse() {
     age = .30;
     previousBeat = low = mid = high = 0;
+    treeLighting = false;
+    musicReference = null;
+    usingWaveform = false;
+    treeGlow.set(0, 0);
     applyResponse();
   }
   return {
@@ -136,11 +153,11 @@ export function createChristmasLayer() {
       tree.detailMeshes.forEach((mesh, i) => { mesh.count = Math.ceil(instanceCounts[i] * tier.detail); });
     },
     resetResponse,
-    update(frame, camera, seconds) {
+    update(frame, camera, seconds, soundLevel = null) {
       const scale = viewportScale / (2 * Math.tan(camera.fov * Math.PI / 360));
       for (const uniform of scaled) uniform.value = scale;
-      if (!frame.reactive) {
-        if (previousBeat || low || mid || high || age < .30) resetResponse();
+      if (!frame.reactive || frame.pauseProgress != null) {
+        if (treeLighting || previousBeat || low || mid || high || age < .30) resetResponse();
         return;
       }
       const elapsed = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
@@ -149,6 +166,23 @@ export function createChristmasLayer() {
       const beat = frame.beat || 0;
       age = beat > .65 && previousBeat <= .65 ? 0 : Math.min(.30, age + elapsed);
       previousBeat = beat;
+      treeLighting = frame.musicLighting === true;
+      if (treeLighting) {
+        // 没有短窗波形时沿用频谱强度。切换来源时重新取基准，避免产生瞬间亮暗跳变。
+        const hasWaveform = Number.isFinite(soundLevel);
+        const level = hasWaveform ? soundLevel : (frame.energy ?? 0) * 28 - 42;
+        if (hasWaveform !== usingWaveform) musicReference = null;
+        usingWaveform = hasWaveform;
+        musicReference ??= level;
+        const change = level - musicReference;
+        musicReference += change * (1 - Math.exp(-dt * 1.35));
+        const target = THREE.MathUtils.clamp(change * .10 + christmasPulse(age) * .23, -.32, .42);
+        treeGlow.x += (target - treeGlow.x) * (1 - Math.exp(-dt * (target > treeGlow.x ? 8 : 5)));
+        treeGlow.y += (treeGlow.x - treeGlow.y) * (1 - Math.exp(-dt * 8));
+      } else {
+        musicReference = null;
+        treeGlow.set(0, 0);
+      }
       const blend = 1 - Math.exp(-dt * 7);
       low += (frame.low - low) * blend;
       mid += (frame.mid - mid) * blend;

@@ -50,6 +50,7 @@ function makeGlowPoints(positions, sizes, phases, colors, glowTexture, uScale, o
     uMap: { value: glowTexture },
     uOpacity: { value: opacity },
     uResponse: { value: 0 },
+    uTreeGlow: { value: new THREE.Vector2() },
   };
   const mat = new THREE.ShaderMaterial({
     uniforms,
@@ -65,6 +66,7 @@ function makeGlowPoints(positions, sizes, phases, colors, glowTexture, uScale, o
       uniform float uGlow;
       uniform float uScale;
       uniform float uResponse;
+      uniform vec2 uTreeGlow;
       varying vec3 vColor;
       varying float vAlpha;
       void main() {
@@ -74,11 +76,13 @@ function makeGlowPoints(positions, sizes, phases, colors, glowTexture, uScale, o
         float twinkle = 0.76 + 0.24 * sin(uTime * 2.1 + aPhase * 6.2831);
         float pulse = 1.0 + uGlow * 0.18;
         float sz = aSize * pulse * (0.86 + 0.32 * sin(uTime * 0.7 + aPhase * 3.0));
-        gl_PointSize = clamp(sz * 1.12 * uScale / max(1.0, -mv.z), 0.8, 11.0);
-        vColor = aColor * (0.88 + twinkle * 0.34);
+        // 所有枝层都接音乐亮度，每颗灯珠按自己的相位取一点延迟。
+        float light = mix(uTreeGlow.x, uTreeGlow.y, aPhase);
+        gl_PointSize = clamp(sz * 1.12 * uScale * (1.0 + light * .4) / max(1.0, -mv.z), 0.8, 11.0);
+        vColor = aColor * (0.88 + twinkle * 0.34) * (1.0 + light * .36);
         vAlpha = 0.55 + twinkle * 0.45;
         float branchTip = smoothstep(.8, 1.6, length(position.xz)) * step(.69, aPhase);
-        vAlpha *= 1. + branchTip * uResponse;
+        vAlpha *= 1. + branchTip * uResponse + light * 1.3;
         gl_Position = projectionMatrix * mv;
       }
     `,
@@ -382,7 +386,10 @@ export function createFirTree(materials, glowTexture, options = {}) {
 
   // Snow pillows on the upper side of every branch.
   const snowGeo = new THREE.IcosahedronGeometry(1, 1);
-  const snow = new THREE.InstancedMesh(snowGeo, materials.snowLump, snowMatrices.length);
+  // 树冠积雪有独立材质，屋顶和地面共用的雪材质不跟着树灯起伏。
+  const crownSnow = materials.snowLump.clone();
+  const snow = new THREE.InstancedMesh(snowGeo, crownSnow, snowMatrices.length);
+  snow.name = 'winter-tree-crown-snow';
   snowMatrices.forEach((m, i) => {
     snow.setMatrixAt(i, m);
     snow.setColorAt(i, snowColors[i]);
@@ -403,6 +410,7 @@ export function createFirTree(materials, glowTexture, options = {}) {
   ribbonMat.side = THREE.DoubleSide;
   ribbonMat.bumpScale = 0.028;
   const snowRibbon = new THREE.Mesh(ribbonGeo, ribbonMat);
+  snowRibbon.name = 'winter-tree-branch-snow';
   snowRibbon.castShadow = true;
   snowRibbon.receiveShadow = true;
   group.add(snowRibbon);
@@ -465,6 +473,7 @@ export function createFirTree(materials, glowTexture, options = {}) {
 
   // Crystal star, made from two crossed faceted stars so it holds up in profile.
   const starGroup = new THREE.Group();
+  starGroup.name = 'winter-tree-star';
   starGroup.position.y = height + 0.38;
   const outline = [];
   for (let i = 0; i < 12; i++) {
@@ -560,156 +569,11 @@ export function createFirTree(materials, glowTexture, options = {}) {
     starGroup,
     starAuraMat: auraMat,
     starFlares: [flareH, flareV],
+    snowMaterials: [crownSnow, ribbonMat],
     corePoints: lightObj.points,
     glowPoints: glowObj.points,
     detailMeshes: [snow, needles],
     tipLights,
     height,
   };
-}
-
-// Larger, separately built boughs frame the lens in the near foreground.
-export function createForegroundBough(materials, options = {}) {
-  const rng = mulberry32(options.seed ?? 811);
-  const group = new THREE.Group();
-  const length = options.length ?? 4.2;
-  const start = new THREE.Vector3(0, 0, 0);
-  const end = new THREE.Vector3(length, -0.4 - rng() * 0.4, (rng() - 0.5) * 1.2);
-  const mid = new THREE.Vector3(length * 0.48, 0.22 + rng() * 0.2, end.z * 0.35);
-  const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
-  const pts = curve.getPoints(12);
-
-  // Wooden spine.
-  for (let i = 0; i < pts.length - 1; i++) {
-    const a = pts[i], b = pts[i + 1];
-    const r = 0.12 * Math.pow(1 - i / (pts.length - 1), 0.65) + 0.012;
-    group.add(makeCylinderBetween(a, b, r, materials.branch, 7, r * 0.82));
-  }
-
-  // Continuous snow load along the main bough.
-  const boughSnowPositions = [];
-  const boughSnowUVs = [];
-  const boughSnowIndices = [];
-  const boughOffsets = [-1, -0.35, 0.35, 1];
-  const boughCrown = [0.006, 0.035, 0.036, 0.005];
-  for (let i = 0; i < pts.length; i++) {
-    const t = i / (pts.length - 1);
-    const p = pts[i];
-    const tan = curve.getTangent(t).normalize();
-    const side = new THREE.Vector3(-tan.z, 0, tan.x).normalize();
-    const w = 0.1 * (1 - t * 0.7) + 0.02;
-    for (let j = 0; j < 4; j++) {
-      boughSnowPositions.push(
-        p.x + side.x * boughOffsets[j] * w,
-        p.y + boughCrown[j] + 0.045,
-        p.z + side.z * boughOffsets[j] * w
-      );
-      boughSnowUVs.push(j / 3, t * 6);
-    }
-  }
-  for (let i = 0; i < pts.length - 1; i++) {
-    for (let j = 0; j < 3; j++) {
-      const a = i * 4 + j;
-      const b = a + 1;
-      const c = a + 4;
-      const d = c + 1;
-      boughSnowIndices.push(a, c, b, b, c, d);
-    }
-  }
-  const boughSnowGeo = new THREE.BufferGeometry();
-  boughSnowGeo.setAttribute('position', new THREE.Float32BufferAttribute(boughSnowPositions, 3));
-  boughSnowGeo.setAttribute('uv', new THREE.Float32BufferAttribute(boughSnowUVs, 2));
-  boughSnowGeo.setIndex(boughSnowIndices);
-  boughSnowGeo.computeVertexNormals();
-  const boughSnowMat = materials.snow.clone();
-  boughSnowMat.side = THREE.DoubleSide;
-  const boughSnow = new THREE.Mesh(boughSnowGeo, boughSnowMat);
-  boughSnow.castShadow = true;
-  group.add(boughSnow);
-
-  const snowGeo = new THREE.IcosahedronGeometry(1, 2);
-  const snowCount = 28;
-  const snow = new THREE.InstancedMesh(snowGeo, materials.snowLump, snowCount);
-  const dummy = new THREE.Object3D();
-  const xAxis = new THREE.Vector3(1, 0, 0);
-  for (let i = 0; i < snowCount; i++) {
-    const t = (i + 1) / (snowCount + 1);
-    const p = curve.getPoint(t);
-    const tan = curve.getTangent(t).normalize();
-    const side = new THREE.Vector3(-tan.z, 0, tan.x).normalize();
-    p.addScaledVector(side, (rng() - 0.5) * 0.13);
-    p.y += 0.07 + rng() * 0.06;
-    dummy.position.copy(p);
-    dummy.quaternion.setFromUnitVectors(xAxis, tan);
-    dummy.scale.set(0.14 + rng() * 0.15, 0.045 + rng() * 0.04, 0.08 + rng() * 0.08);
-    dummy.updateMatrix();
-    snow.setMatrixAt(i, dummy.matrix);
-    snow.setColorAt(i, new THREE.Color(0.86 + rng() * 0.1, 0.92, 1));
-  }
-  snow.castShadow = true;
-  snow.receiveShadow = true;
-  snow.instanceMatrix.needsUpdate = true;
-  group.add(snow);
-
-  // Side twigs and needle sprays.
-  const twigCount = 13;
-  const twigSnowMatrices = [];
-  const sprigGeo = makeNeedleSprigGeometry();
-  const sprigs = new THREE.InstancedMesh(sprigGeo, materials.needle, twigCount * 8);
-  let idx = 0;
-  for (let i = 0; i < twigCount; i++) {
-    const t = 0.12 + (i / twigCount) * 0.83;
-    const base = curve.getPoint(t);
-    const tan = curve.getTangent(t);
-    const side = new THREE.Vector3(-tan.z, 0, tan.x).multiplyScalar(i % 2 ? 1 : -1);
-    const dir = side.multiplyScalar(0.8).add(new THREE.Vector3(0, 0.32, 0)).normalize();
-    const twigLen = 0.55 + rng() * 0.6;
-    const a = base.clone();
-    const b = base.clone().addScaledVector(dir, twigLen);
-    b.y -= 0.12;
-    group.add(makeCylinderBetween(a, b, 0.016, materials.branch, 5, 0.005));
-    for (let j = 0; j < 8; j++) {
-      const t2 = 0.18 + j * 0.1;
-      const p = a.clone().lerp(b, t2);
-      const d = new THREE.Vector3(
-        (rng() - 0.5) * 1.1,
-        0.12 + rng() * 0.35,
-        (rng() - 0.5) * 1.1
-      ).normalize();
-      dummy.position.copy(p);
-      dummy.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d);
-      dummy.rotateY(rng() * TAU);
-      const s = 1.05 + rng() * 0.65;
-      dummy.scale.set(s, s, s);
-      dummy.updateMatrix();
-      sprigs.setMatrixAt(idx, dummy.matrix);
-      sprigs.setColorAt(idx, new THREE.Color(0.045, 0.12, 0.11));
-      idx++;
-    }
-    for (let j = 0; j < 3; j++) {
-      const t2 = 0.25 + j * 0.25;
-      const p = a.clone().lerp(b, t2);
-      const d = b.clone().sub(a).normalize();
-      dummy.position.copy(p);
-      dummy.position.y += 0.03;
-      dummy.quaternion.setFromUnitVectors(xAxis, d);
-      dummy.scale.set(0.1 + rng() * 0.12, 0.028 + rng() * 0.02, 0.06 + rng() * 0.05);
-      dummy.updateMatrix();
-      twigSnowMatrices.push(dummy.matrix.clone());
-    }
-  }
-  sprigs.instanceMatrix.needsUpdate = true;
-  if (sprigs.instanceColor) sprigs.instanceColor.needsUpdate = true;
-  group.add(sprigs);
-
-  const twigSnow = new THREE.InstancedMesh(snowGeo, materials.snowLump, twigSnowMatrices.length);
-  twigSnowMatrices.forEach((m, i) => {
-    twigSnow.setMatrixAt(i, m);
-    twigSnow.setColorAt(i, new THREE.Color(0.86, 0.92, 1));
-  });
-  twigSnow.instanceMatrix.needsUpdate = true;
-  twigSnow.castShadow = true;
-  group.add(twigSnow);
-
-  return group;
 }

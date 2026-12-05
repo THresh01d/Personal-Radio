@@ -31,10 +31,10 @@ onBeforeUnmount(() => { revision++; });
 </template>
 
 <style scoped>
-.depth-art{position:relative;width:100%;height:100%;overflow:hidden;border-radius:4px;background:transparent}
-.depth-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:4px;opacity:0;transition:opacity .25s}
+.depth-art{position:relative;width:100%;height:100%;overflow:hidden;border-radius:var(--cover-radius,4px);background:transparent}
+.depth-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit;opacity:0;transition:opacity .25s}
 .depth-art.art-loaded img{opacity:1}
-.depth-art-fallback{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;padding:18px;border-radius:4px;background:radial-gradient(circle at 75% 25%,#a77351 0,transparent 45%),linear-gradient(145deg,#36575c,#101f30);text-align:center}
+.depth-art-fallback{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;padding:18px;border-radius:inherit;background:radial-gradient(circle at 75% 25%,#a77351 0,transparent 45%),linear-gradient(145deg,#36575c,#101f30);text-align:center}
 .depth-art-fallback i{margin:15px 0;color:#c3ddce;font:42px serif}
 .depth-art-fallback strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-width:100%;color:#fff4df;font-size:16px;overflow-wrap:anywhere}
 .depth-art-fallback small{margin-top:7px;color:#c6d5cf;font-size:10px}

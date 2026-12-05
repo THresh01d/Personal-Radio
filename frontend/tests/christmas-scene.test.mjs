@@ -40,7 +40,7 @@ function compile(url, require) {
 const { rainQuality, stageWeather } = compile(new URL("signal.ts", sceneDir));
 const frame = (changes = {}) => ({
   time: 0, deltaSeconds: 0, reactive: false, bands: new Float32Array(48),
-  low: 0, mid: 0, high: 0, beat: 0, pauseProgress: null, ripple: null, ...changes,
+  low: 0, mid: 0, high: 0, energy: 0, beat: 0, pauseProgress: null, ripple: null, ...changes,
 });
 let screen, camera, renderPasses = 0, rendererCount = 0;
 class Renderer {
@@ -233,4 +233,67 @@ sceneTest("实际秒数驱动一次 300ms 衰减，重拍保持高位不会反�
   layer.update(frame({ reactive: true }), camera, .05);
   layer.update(hit, camera, .05);
   assert.equal(layer.response.pulse, 1);
+});
+
+sceneTest("沉浸档整树跟随音乐强弱，灯珠有轻微延迟，暂停恢复常亮", () => {
+  const layer = village(), camera = new THREE.PerspectiveCamera();
+  const lights = layer.root.getObjectByName('winter-tree-lights').material.uniforms.uTreeGlow.value;
+  const halos = layer.root.getObjectByName('winter-tree-halos').material.uniforms.uTreeGlow.value;
+  const star = layer.root.getObjectByName('winter-tree-star').children[0].material;
+  const crown = layer.root.getObjectByName('winter-tree-crown-snow').material;
+  const branches = layer.root.getObjectByName('winter-tree-branch-snow').material;
+  let roofSnow;
+  layer.root.getObjectByName('winter-cabin').traverse(node => {
+    if (node.material?.map === crown.map) roofSnow ??= node.material;
+  });
+  assert.notEqual(roofSnow, crown);
+  layer.resetResponse();
+  const starBase = star.emissiveIntensity;
+  const [crownBase, branchBase, roofBase] = [crown, branches, roofSnow].map(material => material.color.clone());
+  const play = (soundLevel, count) => {
+    for (let i = 0; i < count; i++) layer.update(frame({ reactive: true, musicLighting: true, energy: .5 }), camera, 1 / 30, soundLevel);
+  };
+  assert.equal(halos, lights);
+  play(-29, 24);
+  const soft = lights.x;
+  assert.equal(soft, 0);
+  play(-19, 1);
+  assert.ok(lights.x > lights.y && lights.x - soft < .11);
+  play(-19, 11);
+  assert.ok(lights.x > .28 && lights.y > .24);
+  assert.ok(star.emissiveIntensity > starBase + .10 && star.emissiveIntensity < starBase * 1.30);
+  assert.ok(crown.color.r > crownBase.r * 1.3 && branches.color.r > branchBase.r * 1.3);
+  assert.ok(roofSnow.color.equals(roofBase));
+  play(-29, 1);
+  assert.ok(lights.x < lights.y && lights.x > .20);
+  play(-29, 11);
+  assert.ok(lights.x < -.15 && star.emissiveIntensity < starBase);
+  assert.ok(crown.color.r < crownBase.r && branches.color.r < branchBase.r);
+  layer.update(frame({ reactive: true, musicLighting: true, energy: .82, pauseProgress: 0 }), camera, .05);
+  assert.equal(lights.x + lights.y, 0);
+  assert.equal(star.emissiveIntensity, starBase);
+  assert.ok(crown.color.equals(crownBase) && branches.color.equals(branchBase));
+});
+
+sceneTest("重拍只短暂提亮整树和冰面，切到氛围档恢复原有灯光", () => {
+  const layer = village(), camera = new THREE.PerspectiveCamera();
+  const lights = layer.root.getObjectByName('winter-tree-lights').material.uniforms;
+  const glow = lights.uTreeGlow.value;
+  let reflection;
+  layer.root.traverse(object => { reflection ??= object.material?.uniforms?.uBulbResponse; });
+  const playing = frame({ reactive: true, musicLighting: true, energy: .48, mid: .7 });
+  layer.resetResponse();
+  for (let i = 0; i < 40; i++) layer.update(playing, camera, .05);
+  const base = glow.x;
+  const hit = { ...playing, beat: 1 };
+  layer.update(hit, camera, .05);
+  assert.ok(glow.x > base + .055 && glow.x < base + .09);
+  assert.equal(layer.response.warm, 0);
+  assert.equal(lights.uResponse.value, 0);
+  assert.ok(reflection.value > .3);
+  for (let i = 0; i < 40; i++) layer.update(hit, camera, .05);
+  assert.ok(Math.abs(glow.x - base) < .005);
+  layer.update({ ...playing, musicLighting: false }, camera, .05);
+  assert.equal(glow.x + glow.y, 0);
+  assert.ok(layer.response.warm > 0);
 });
