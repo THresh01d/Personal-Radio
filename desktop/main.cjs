@@ -1,8 +1,10 @@
 const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require('electron');
-const { readFileSync, mkdirSync } = require('node:fs');
+const { mkdirSync } = require('node:fs');
+const { spawn } = require('node:child_process');
 const path = require('node:path');
 const { startBackend } = require('./backend.cjs');
-const { findUpdate } = require('./updates.cjs');
+const { createUpdater } = require('./updates.cjs');
+const target = require('./release-target.json');
 const { prepareProfile } = require('./profile.cjs');
 const { createMiniPlayer } = require('./mini-player.cjs');
 
@@ -12,7 +14,7 @@ let backend;
 let backendStarting;
 let closing = false;
 let canQuit = false;
-let checking = false;
+let installing = false;
 const savedProfile = app.commandLine.getSwitchValue('user-data-dir');
 const legacyProfile = savedProfile && path.isAbsolute(savedProfile)
   ? savedProfile
@@ -76,33 +78,6 @@ function showWindow() {
   return window.loadURL(backend.origin);
 }
 
-async function checkUpdates() {
-  if (checking || closing || !window) return;
-  checking = true;
-  try {
-    const release = JSON.parse(readFileSync(path.join(__dirname, 'release-target.json'), 'utf8'));
-    const result = await findUpdate(release.repository, app.getVersion());
-    if (closing || !window) return;
-    if (result.status === 'available') {
-      const action = await dialog.showMessageBox(window, {
-        type: 'info', message: `私人电台 ${result.tag} 已发布`,
-        detail: '打开发布页下载安装包。退出电台后再安装，新版会继续使用你的曲库和设置。',
-        buttons: ['打开发布页', '稍后'], cancelId: 1,
-      });
-      if (action.response === 0) await openExternalPage(result.page);
-    } else {
-      const messages = {
-        unconfigured: '这个开发包尚未关联公开发布仓库。',
-        'no-release': 'GitHub 上暂时没有可用的正式版。',
-        current: `当前已是正式最新版（${app.getVersion()}）。`,
-      };
-      await dialog.showMessageBox(window, { type: 'info', message: messages[result.status] });
-    }
-  } catch (error) {
-    if (!closing && window) await dialog.showMessageBox(window, { type: 'warning', message: '暂时无法检查更新', detail: String(error.message) });
-  } finally { checking = false; }
-}
-
 function trustedDesktopFrame(event) {
   return window && event.sender === window.webContents
     && event.senderFrame === window.webContents.mainFrame
@@ -136,9 +111,29 @@ if (!app.requestSingleInstanceLock()) {
         || url.username || url.password) throw new Error('不是官方 ChatGPT 授权地址。');
     await openExternalPage(url.href);
   });
-  ipcMain.handle('radio:check-for-updates', event => {
-    if (!trustedDesktopFrame(event)) throw new Error('请在电台窗口中检查更新。');
-    return checkUpdates();
+  const updater = createUpdater({
+    target, version: app.getVersion(), directory: path.join(location, 'updates'),
+    publish(state) {
+      if (!closing && window && trustedWindowUrl(window.webContents.getURL())) {
+        window.webContents.send('radio:update-state', state);
+      }
+    },
+  });
+  ipcMain.handle('radio:update', (event, action) => {
+    if (closing || !trustedDesktopFrame(event)) throw new Error('请在电台窗口中更新。');
+    switch (action) {
+      case 'state': return updater.snapshot();
+      case 'check': return updater.check();
+      case 'download': return updater.download();
+      case 'cancel': return updater.cancel();
+      case 'install':
+        if (updater.snapshot().status === 'ready' && app.isPackaged && process.platform === 'win32') {
+          installing = true;
+          app.quit();
+        }
+        return;
+    }
+    throw new Error('未知更新操作。');
   });
   ipcMain.handle('radio:desktop-version', event => {
     if (!trustedDesktopFrame(event)) throw new Error('请在电台窗口中查看版本。');
@@ -157,7 +152,20 @@ if (!app.requestSingleInstanceLock()) {
         const running = backend || await backendStarting;
         await running?.stop();
       } catch { /* 启动失败时没有可关闭的应用服务。 */ }
-      finally { canQuit = true; app.quit(); }
+      try {
+        // 在播放器和后端退出后复核本地文件，工作目录放在安装目录之外。
+        if (installing) {
+          const file = await updater.prepareInstall();
+          if (!file) throw Error();
+          await new Promise((resolve, reject) => {
+            const child = spawn(file, ['--updated'], { cwd: path.dirname(file), detached: true, stdio: 'ignore' });
+            child.once('error', reject);
+            child.once('spawn', () => { child.unref(); resolve(); });
+          });
+        }
+      } catch {
+        dialog.showErrorBox('更新未安装', '安装包校验失败或无法启动。请重新打开电台检查更新。');
+      } finally { updater.stop(); canQuit = true; app.quit(); }
     })();
   });
   app.whenReady().then(async () => {
@@ -178,6 +186,7 @@ if (!app.requestSingleInstanceLock()) {
     });
     backend = await backendStarting;
     if (!closing) await showWindow();
+    if (!closing && app.isPackaged) void updater.check(true);
   }).catch(error => {
     if (!closing) dialog.showErrorBox('私人电台无法启动', error.message);
     app.quit();

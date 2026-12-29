@@ -21,6 +21,7 @@ import NowPlayingSign from "./components/scene/NowPlayingSign.vue";
 import TopBar from "./components/scene/TopBar.vue";
 import DesktopWindowControls from "./components/scene/DesktopWindowControls.vue";
 import DesktopSettingsModal from "./components/settings/DesktopSettingsModal.vue";
+import DesktopUpdateCard from "./components/settings/DesktopUpdateCard.vue";
 import desktopRelease from "./data/desktopRelease.json";
 import { useAudioPlayer, type PlaybackMode } from "./composables/useAudioPlayer";
 import { useNcmAuth } from "./composables/useNcmAuth";
@@ -64,6 +65,32 @@ const hasDesktopSettings = Boolean(checkDesktopUpdates && getDesktopVersion);
 const desktopVersion = ref("");
 const setupCheckFinished = ref(false);
 const releaseNoticeVisible = ref(false);
+const updates = window.personalRadioDesktop?.updates;
+const updateState = ref<DesktopUpdateState>({ status: "idle" });
+const updateVisible = ref(false);
+let stopUpdates: (() => void) | undefined;
+function receiveUpdate(state: DesktopUpdateState) {
+  const previous = updateState.value.status;
+  updateState.value = state;
+  if (state.status === "available" || state.status === "ready" || state.status === "failed"
+      || (state.status === "downloading" && previous !== "downloading")) {
+    updateVisible.value = true;
+  }
+}
+async function showUpdates() {
+  if (!updates) return checkDesktopUpdates?.();
+  desktopSettingsOpen.value = false;
+  updateVisible.value = true;
+  if (["idle", "current", "error"].includes(updateState.value.status)) {
+    try { await checkDesktopUpdates?.(); }
+    catch { receiveUpdate({ status: "error", message: "暂时无法检查更新，请稍后重试。" }); }
+  }
+}
+async function updateAction(action: "download" | "cancel" | "install" | "check") {
+  if (action === "check") return showUpdates();
+  try { await updates?.[action](); }
+  catch { notify("更新操作未完成，请重试。"); }
+}
 const currentDesktopRelease = computed(() => desktopVersion.value === desktopRelease.version ? desktopRelease : undefined);
 const desktopMiniPlayer = window.personalRadioDesktop?.miniPlayer;
 const miniPlayerKey = "personal-radio-desktop-mini-player";
@@ -506,6 +533,7 @@ function guardDesktopSelectAll(event: KeyboardEvent) {
 }
 
 onMounted(() => {
+  stopUpdates = updates?.subscribe(receiveUpdate);
   if (hasDesktopSettings) window.addEventListener("keydown", guardDesktopSelectAll, true);
   void getDesktopVersion?.().then((version) => { desktopVersion.value = version; }).catch(() => {});
   if (songs.value.length) prepareQueue(songs.value, "recommendation");
@@ -517,6 +545,7 @@ onMounted(() => {
     .finally(() => { setupCheckFinished.value = true; });
 });
 onUnmounted(() => {
+  stopUpdates?.();
   if (hasDesktopSettings) window.removeEventListener("keydown", guardDesktopSelectAll, true);
 });
 </script>
@@ -575,7 +604,9 @@ onUnmounted(() => {
       @desktop-settings="openDesktopSettings()"
     />
 
-    <aside v-if="releaseNoticeVisible && currentDesktopRelease && !panelOpen" class="desktop-release-notice" aria-label="版本更新提示">
+    <DesktopUpdateCard v-if="updates && updateVisible && !panelOpen" :state="updateState" :current="desktopVersion"
+      @action="updateAction" @close="updateVisible = false" />
+    <aside v-else-if="releaseNoticeVisible && currentDesktopRelease && !panelOpen" class="desktop-release-notice" aria-label="版本更新提示">
       <span role="status">已更新到 {{ currentDesktopRelease.version }}</span>
       <button type="button" @click="openDesktopSettings(true)">查看更新</button>
       <button type="button" aria-label="关闭更新提示" @click="releaseNoticeVisible = false">
@@ -766,7 +797,7 @@ onUnmounted(() => {
         v-model:appearance="homeAppearance"
         :preview-song="currentSong"
         :preview-lyric="lyricLines[Math.max(0, activeLyricIndex(lyricLines, displayElapsed))]"
-        :check-for-updates="checkDesktopUpdates" :get-version="getDesktopVersion"
+        :check-for-updates="showUpdates" :get-version="getDesktopVersion" :update-status="updateState.status"
         :release="currentDesktopRelease" :initial-section="desktopSettingsSection"
         :mini-player-enabled="desktopMiniPlayer ? miniPlayerEnabled : undefined"
         :mini-player-mode="desktopMiniPlayer?.setMode ? miniPlayerMode : undefined"

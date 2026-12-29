@@ -1,3 +1,5 @@
 {
-  "repository": "THresh01d/Personal-Radio"
+  "repository": "THresh01d/Personal-Radio",
+  "build": 1,
+  "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAxYRL0pwlZPzJk4/ewR5VSEUmQD8RNkKBbNpParZniBs=\n-----END PUBLIC KEY-----\n"
 }

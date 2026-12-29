@@ -9,6 +9,7 @@ import HomeAppearancePanel from "./HomeAppearancePanel.vue";
 
 const props = defineProps<{
   checkForUpdates: () => Promise<void>;
+  updateStatus?: DesktopUpdateState["status"];
   getVersion: () => Promise<string>;
   release?: { version: string; title: string; highlights: { title: string; body: string }[] };
   initialSection?: "main" | "release";
@@ -107,7 +108,9 @@ async function check() {
       <footer v-else>
         <span v-if="version">版本 {{ version }}</span>
         <button class="check-updates" type="button" :aria-disabled="checking" @click="check">
-          {{ checking ? "检查中…" : "检查更新" }}
+          {{ checking ? "检查中…" : updateStatus === "downloading" ? "查看下载进度" :
+            updateStatus === "ready" ? "安装更新" : updateStatus === "available" ? "查看新版" :
+            updateStatus === "failed" ? "重试下载" : "检查更新" }}
         </button>
       </footer>
       <p v-if="error" class="settings-error" role="alert">{{ error }}</p>
